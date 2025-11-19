@@ -1,19 +1,37 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { FoodType, SageFeedback } from '../types';
 
-const apiKey = process.env.API_KEY;
+const OFFLINE_QUOTES = [
+  { minScore: 0, mood: 'grumpy', messages: ["My crows are heavier than your harvest.", "Is that all? The worms eat more than that.", "Pathetic. Even the dirt is disappointed."] },
+  { minScore: 50, mood: 'wise', messages: ["A humble start. The oak grows from a small nut.", "Slow and steady. But mostly slow.", "Not bad, little crawler. Not bad."] },
+  { minScore: 100, mood: 'happy', messages: ["Now that is a harvest worth watching!", "Look at you go! The fields are singing!", "Bountiful! simply bountiful!"] },
+  { minScore: 200, mood: 'surprised', messages: ["By the seasons! I've never seen such appetite!", "Incredible! You eat like a tractor!", "A legendary feast! The crows are jealous!"] }
+];
+
+const getRandomOfflineQuote = (score: number): SageFeedback => {
+  // Find the appropriate category based on score
+  const category = [...OFFLINE_QUOTES].reverse().find(q => score >= q.minScore) || OFFLINE_QUOTES[0];
+  const randomMsg = category.messages[Math.floor(Math.random() * category.messages.length)];
+  
+  return {
+    message: randomMsg,
+    mood: category.mood as 'happy' | 'grumpy' | 'wise' | 'surprised'
+  };
+};
 
 export const getSageFeedback = async (
+  apiKey: string,
   score: number, 
   harvestLog: Record<FoodType, number>
 ): Promise<SageFeedback> => {
+  // 1. Offline/No-Key Mode
   if (!apiKey) {
-    return {
-      message: "I seem to have lost my voice... (API Key missing)",
-      mood: 'surprised'
-    };
+    // Simulate a tiny delay to feel like "thinking"
+    await new Promise(resolve => setTimeout(resolve, 600));
+    return getRandomOfflineQuote(score);
   }
 
+  // 2. Online AI Mode
   try {
     const ai = new GoogleGenAI({ apiKey });
     
@@ -60,10 +78,7 @@ export const getSageFeedback = async (
     return JSON.parse(jsonText) as SageFeedback;
 
   } catch (error) {
-    console.error("Gemini Error:", error);
-    return {
-      message: "The wind is howling too loud, I can't speak right now.",
-      mood: 'wise'
-    };
+    console.error("Gemini Error (Falling back to offline mode):", error);
+    return getRandomOfflineQuote(score);
   }
 };

@@ -6,7 +6,6 @@ import {
   INITIAL_SNAKE, 
   CANVAS_HEIGHT, 
   CANVAS_WIDTH, 
-  COLORS, 
   FOOD_EMOJIS, 
   FOOD_POINTS,
   MIN_SPEED,
@@ -40,6 +39,11 @@ const SnakeGame: React.FC = () => {
     }
   });
 
+  // Settings State
+  const [apiKey, setApiKey] = useState(localStorage.getItem('gemini_api_key') || '');
+  const [showSettings, setShowSettings] = useState(false);
+  const [tempKey, setTempKey] = useState('');
+
   // Refs for mutable state accessible inside game loop without re-renders
   const gameStateRef = useRef(gameState);
   const lastProcessedDirectionRef = useRef(Direction.UP);
@@ -54,6 +58,13 @@ const SnakeGame: React.FC = () => {
   useEffect(() => {
     gameStateRef.current = gameState;
   }, [gameState]);
+
+  // Initialize tempKey when settings open
+  useEffect(() => {
+    if (showSettings) {
+      setTempKey(apiKey);
+    }
+  }, [showSettings, apiKey]);
 
   // --- Sound Effects ---
   const playSound = (type: 'eat' | 'die' | 'move') => {
@@ -119,15 +130,17 @@ const SnakeGame: React.FC = () => {
     
     setGameState(prev => ({ ...prev, status: 'GAME_OVER', highScore: newHigh }));
     
-    // Trigger AI
+    // Always trigger feedback. 
+    // The service now handles the fallback if apiKey is missing or network fails.
     setLoadingAi(true);
     setAiFeedback(null);
-    const feedback = await getSageFeedback(score, gameStateRef.current.harvestLog);
+    const feedback = await getSageFeedback(apiKey, score, gameStateRef.current.harvestLog);
     setAiFeedback(feedback);
     setLoadingAi(false);
   };
 
   const resetGame = () => {
+    if (showSettings) return;
     setGameState({
       snake: INITIAL_SNAKE,
       food: spawnFood(INITIAL_SNAKE),
@@ -247,6 +260,8 @@ const SnakeGame: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (showSettings) return; 
+
       switch (e.key) {
         case 'ArrowUp': handleDirection(Direction.UP); break;
         case 'ArrowDown': handleDirection(Direction.DOWN); break;
@@ -266,7 +281,14 @@ const SnakeGame: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleDirection]);
+  }, [handleDirection, showSettings]);
+
+  // --- Settings Handlers ---
+  const handleSaveKey = () => {
+    setApiKey(tempKey);
+    localStorage.setItem('gemini_api_key', tempKey);
+    setShowSettings(false);
+  };
 
   // --- Canvas Rendering ---
   useEffect(() => {
@@ -274,11 +296,11 @@ const SnakeGame: React.FC = () => {
     if (!ctx) return;
 
     // Clear
-    ctx.fillStyle = COLORS.GRID_LIGHT;
+    ctx.fillStyle = '#c4d4af'; // Nokia LCD-ish background color
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-    // Draw Grid Pattern
-    ctx.fillStyle = COLORS.GRID_DARK;
+    // Draw subtle pixel grid
+    ctx.fillStyle = '#b0c29e';
     for (let x = 0; x < CANVAS_WIDTH; x += GRID_SIZE) {
       for (let y = 0; y < CANVAS_HEIGHT; y += GRID_SIZE) {
         if ((x / GRID_SIZE + y / GRID_SIZE) % 2 === 1) {
@@ -289,27 +311,24 @@ const SnakeGame: React.FC = () => {
 
     // Draw Snake
     gameState.snake.forEach((seg, index) => {
-      ctx.fillStyle = index === 0 ? COLORS.SNAKE_HEAD : COLORS.SNAKE_BODY;
+      ctx.fillStyle = '#1a2e1a'; // Dark pixel color
       
-      // Rounded corners for snake segments
-      const r = index === 0 ? 6 : 4;
+      // Square pixels for retro feel
       const segX = seg.x * GRID_SIZE;
       const segY = seg.y * GRID_SIZE;
       
-      ctx.beginPath();
-      ctx.roundRect(segX + 1, segY + 1, GRID_SIZE - 2, GRID_SIZE - 2, r);
-      ctx.fill();
+      // Make slightly smaller than grid for spacing
+      ctx.fillRect(segX + 1, segY + 1, GRID_SIZE - 2, GRID_SIZE - 2);
 
       // Eyes for head
       if (index === 0) {
-        ctx.fillStyle = 'white';
+        ctx.fillStyle = '#c4d4af'; // Background color for eyes
         const eyeOffset = 4;
         const eyeSize = 4;
         
         let eye1x = segX + eyeOffset, eye1y = segY + eyeOffset;
         let eye2x = segX + GRID_SIZE - eyeOffset - eyeSize, eye2y = segY + eyeOffset;
 
-        // Adjust eye position based on direction
         if (gameState.direction === Direction.DOWN) {
            eye1y = segY + GRID_SIZE - eyeOffset - eyeSize;
            eye2y = segY + GRID_SIZE - eyeOffset - eyeSize;
@@ -334,77 +353,148 @@ const SnakeGame: React.FC = () => {
     ctx.font = '18px serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    // Offset slightly to center in grid cell
-    ctx.fillText(FOOD_EMOJIS[gameState.food.type], foodX + GRID_SIZE/2, foodY + GRID_SIZE/2 + 2);
+    ctx.fillText(FOOD_EMOJIS[gameState.food.type], foodX + GRID_SIZE/2, foodY + GRID_SIZE/2 + 1);
 
   }, [gameState]);
 
   return (
-    <div className="flex flex-col items-center justify-center w-full max-w-md mx-auto p-4">
+    <div className="flex flex-col items-center justify-center w-full max-w-md mx-auto relative">
       
-      {/* Score HUD */}
-      <div className="w-full flex justify-between items-center mb-2 bg-green-900 text-green-100 p-3 rounded-lg shadow-md font-retro text-sm">
-        <div className="flex flex-col">
-          <span className="text-xs text-green-400">SCORE</span>
-          <span className="text-xl">{gameState.score}</span>
-        </div>
-        <div className="flex flex-col text-right">
-          <span className="text-xs text-green-400">HIGH</span>
-          <span className="text-xl">{gameState.highScore}</span>
-        </div>
-      </div>
-
-      {/* Game Area */}
-      <div className="relative p-2 bg-green-800 rounded-xl shadow-xl border-b-8 border-green-950">
-        <canvas 
-          ref={canvasRef} 
-          width={CANVAS_WIDTH} 
-          height={CANVAS_HEIGHT} 
-          className="rounded shadow-inner bg-green-100 cursor-pointer"
-          onClick={() => {
-             if (gameState.status === 'IDLE' || gameState.status === 'GAME_OVER') resetGame();
-          }}
-        />
+      {/* Phone Case */}
+      <div className="bg-slate-800 rounded-[3rem] p-4 pb-12 shadow-2xl border-[6px] border-slate-700 w-full relative overflow-hidden select-none">
         
-        {/* Overlay: Start / Game Over */}
-        {(gameState.status === 'IDLE' || gameState.status === 'GAME_OVER') && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 rounded backdrop-blur-sm z-10">
-            <div className="text-white text-center font-retro space-y-4 p-6">
-              <h2 className="text-3xl text-green-400 drop-shadow-md">
-                {gameState.status === 'IDLE' ? 'HARVEST SNAKE' : 'GAME OVER'}
-              </h2>
-              {gameState.status === 'GAME_OVER' && (
-                 <p className="text-yellow-300 text-lg">Harvested: {Math.floor(gameState.score / 10)} items</p>
-              )}
-              <button 
-                onClick={resetGame}
-                className="px-6 py-3 bg-green-500 hover:bg-green-400 text-white text-sm font-bold rounded border-b-4 border-green-700 active:border-b-0 active:mt-1"
-              >
-                {gameState.status === 'IDLE' ? 'START FARMING' : 'PLANT AGAIN'}
-              </button>
-              <p className="text-xs text-gray-400 mt-4">Use Arrows or Tap Buttons</p>
+        {/* Earpiece */}
+        <div className="w-full flex justify-center mb-4 mt-2 gap-2">
+          <div className="w-2 h-2 rounded-full bg-slate-900 opacity-50"></div>
+          <div className="w-16 h-2 rounded-full bg-slate-900 opacity-50"></div>
+          <div className="w-2 h-2 rounded-full bg-slate-900 opacity-50"></div>
+        </div>
+
+        {/* Screen Container */}
+        <div className="bg-slate-400 p-3 rounded-xl mb-6 shadow-inner border-2 border-slate-500">
+          <div className="bg-[#c4d4af] rounded border-2 border-slate-500/50 shadow-inner relative overflow-hidden h-[400px] flex flex-col">
+            
+            {/* Status Bar */}
+            <div className="flex justify-between items-center px-2 py-1 text-[#1a2e1a] font-retro text-[10px] border-b border-[#1a2e1a]/20 opacity-80 shrink-0">
+              <div className="flex items-center gap-1">
+                <span>📶</span>
+                <span>NATURE</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {apiKey ? 
+                  <span className="text-[8px] border border-[#1a2e1a] px-1 rounded">AI: ONLINE</span> :
+                  <span className="text-[8px] border border-[#1a2e1a]/50 text-[#1a2e1a]/50 px-1 rounded">AI: OFFLINE</span>
+                }
+                <span className="font-bold">SCORE: {gameState.score}</span>
+                <span>🔋</span>
+              </div>
+            </div>
+
+            {/* Game Canvas Container */}
+            <div className="relative flex-1 bg-[#c4d4af] overflow-hidden">
+                <canvas 
+                  ref={canvasRef} 
+                  width={CANVAS_WIDTH} 
+                  height={CANVAS_HEIGHT} 
+                  className="w-full h-full object-contain cursor-pointer"
+                  onClick={() => {
+                    if (!showSettings && (gameState.status === 'IDLE' || gameState.status === 'GAME_OVER')) resetGame();
+                  }}
+                />
+
+                {/* Start / Game Over Overlay */}
+                {!showSettings && (gameState.status === 'IDLE' || gameState.status === 'GAME_OVER') && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#c4d4af]/90 backdrop-blur-[2px] z-10 text-[#1a2e1a]">
+                    <h2 className="text-2xl font-retro mb-2 tracking-tighter">
+                      {gameState.status === 'IDLE' ? 'HARVEST SNAKE' : 'GAME OVER'}
+                    </h2>
+                    <p className="text-xs font-retro mb-4">HIGH SCORE: {gameState.highScore}</p>
+                    
+                    <button 
+                      onClick={resetGame}
+                      className="px-4 py-2 border-2 border-[#1a2e1a] rounded text-sm font-bold hover:bg-[#1a2e1a] hover:text-[#c4d4af] transition-colors font-retro animate-pulse mb-4"
+                    >
+                      {gameState.status === 'IDLE' ? 'PRESS START' : 'TRY AGAIN'}
+                    </button>
+
+                    <button 
+                      onClick={(e) => { e.stopPropagation(); setShowSettings(true); }}
+                      className="text-[10px] underline font-retro opacity-60 hover:opacity-100"
+                    >
+                      {apiKey ? '⚙️ CONFIGURE AI API' : '⚙️ ENABLE CLOUD AI (OPTIONAL)'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Settings Overlay */}
+                {showSettings && (
+                  <div className="absolute inset-0 flex flex-col items-center p-6 bg-[#c4d4af] z-20 text-[#1a2e1a] font-retro">
+                    <h2 className="text-xl font-bold mb-4 border-b-2 border-[#1a2e1a] w-full text-center pb-2">SETTINGS</h2>
+                    
+                    <div className="w-full mb-4">
+                      <label className="text-xs block mb-1">Gemini API Key (Optional):</label>
+                      <p className="text-[9px] opacity-70 mb-2 leading-tight">
+                        Leave blank to use built-in offline phrases. Add a key to get unique AI comments.
+                      </p>
+                      <input 
+                        type="password" 
+                        value={tempKey}
+                        onChange={(e) => setTempKey(e.target.value)}
+                        placeholder="AIzaSy... (or leave empty)"
+                        className="w-full bg-[#b0c29e] border-2 border-[#1a2e1a] p-2 text-xs outline-none placeholder-[#1a2e1a]/30"
+                      />
+                      <a 
+                        href="https://aistudio.google.com/app/apikey" 
+                        target="_blank" 
+                        rel="noreferrer"
+                        className="text-[10px] underline mt-1 block text-right opacity-70 hover:opacity-100"
+                      >
+                        Get Key
+                      </a>
+                    </div>
+
+                    <div className="flex gap-2 mt-auto w-full">
+                       <button 
+                        onClick={() => setShowSettings(false)}
+                        className="flex-1 py-2 border-2 border-[#1a2e1a] text-xs hover:bg-[#1a2e1a]/10"
+                      >
+                        CANCEL
+                      </button>
+                      <button 
+                        onClick={handleSaveKey}
+                        className="flex-1 py-2 border-2 border-[#1a2e1a] bg-[#1a2e1a] text-[#c4d4af] text-xs hover:opacity-90"
+                      >
+                        SAVE
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {gameState.status === 'PAUSED' && !showSettings && (
+                   <div className="absolute inset-0 flex items-center justify-center bg-[#c4d4af]/80 z-10">
+                     <h2 className="text-3xl font-retro text-[#1a2e1a] animate-pulse">PAUSED</h2>
+                   </div>
+                )}
+                
+                {/* AI Feedback Overlay */}
+                <AIFarmer 
+                  feedback={aiFeedback} 
+                  loading={loadingAi} 
+                  visible={gameState.status === 'GAME_OVER' && !showSettings}
+                />
             </div>
           </div>
-        )}
+        </div>
 
-        {/* Overlay: Paused */}
-        {gameState.status === 'PAUSED' && (
-           <div className="absolute inset-0 flex items-center justify-center bg-black/30 rounded z-10">
-             <h2 className="text-4xl font-retro text-white drop-shadow-lg animate-pulse">PAUSED</h2>
-           </div>
-        )}
+        {/* Branding */}
+        <div className="text-center mb-6">
+          <span className="font-retro text-slate-500 text-lg font-bold tracking-widest opacity-50">NOKIA</span>
+        </div>
 
-        {/* AI Feedback Overlay Component */}
-        <AIFarmer 
-          feedback={aiFeedback} 
-          loading={loadingAi} 
-          visible={gameState.status === 'GAME_OVER'}
-        />
+        {/* Controls */}
+        <VirtualControls onMove={handleDirection} />
+        
       </div>
-
-      {/* Controls */}
-      <VirtualControls onMove={handleDirection} />
-
     </div>
   );
 };
